@@ -1,0 +1,63 @@
+# macOS
+.DS_Store
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.mobileprovision
+secrets/
+credentials/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.python-version
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Dependencies
+node_modules/
+vendor/
+
+# Build, cache, and generated outputs
+build/
+dist/
+site/
+.cache/
+tmp/
+temp/
+output/
+outputs/
+export/
+exports/
+rendered/
+renders/
+
+# Video editing/generated media
+*.log
+*.tmp
+*.bak
+*.part
+*.mov
+*.mp4
+*.m4v
+*.avi
+*.mkv
+*.webm
+
