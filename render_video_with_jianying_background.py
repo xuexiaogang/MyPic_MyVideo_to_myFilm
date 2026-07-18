@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Place an unscaled video over a rendered Jianying/CapCut draft background.
+"""Place a video over a rendered Jianying/CapCut draft background.
 
-The foreground keeps its original pixel dimensions and is centered over a
-background rendered from ``draft_content.json``.  The output canvas has the
-same height as the foreground and is at least 1920 pixels wide.  The output
-duration always follows the foreground video.  If the draft is shorter, its
-timeline is looped by default.
+The foreground is centered over a background rendered from
+``draft_content.json``.  The output canvas defaults to 1920x1080.  A foreground
+larger than the canvas is scaled down proportionally to fit; smaller inputs are
+not enlarged.  The output duration always follows the foreground video.  If
+the draft is shorter, its timeline is looped by default.
 """
 
 from __future__ import annotations
@@ -106,9 +106,21 @@ def even(value: float, minimum: int = 2) -> int:
     return max(minimum, int(value) // 2 * 2)
 
 
-def foreground_filter(fps: int) -> str:
-    # Deliberately do not use scale/crop/pad: foreground pixels remain unchanged.
-    return f"fps={fps},setsar=1,setpts=PTS-STARTPTS"
+def fit_within(source_width: int, source_height: int, width: int, height: int) -> tuple[int, int]:
+    """Return an even-sized, aspect-preserving fit without upscaling."""
+    scale = min(1.0, width / source_width, height / source_height)
+    if scale >= 1.0:
+        return source_width, source_height
+    return even(source_width * scale), even(source_height * scale)
+
+
+def foreground_filter(fps: int, source_width: int, source_height: int, width: int, height: int) -> str:
+    target_width, target_height = fit_within(source_width, source_height, width, height)
+    filters = [f"fps={fps}"]
+    if (target_width, target_height) != (source_width, source_height):
+        filters.append(f"scale={target_width}:{target_height}:flags=lanczos")
+    filters.extend(["setsar=1", "setpts=PTS-STARTPTS"])
+    return ",".join(filters)
 
 
 class DraftBackgroundFrames:
@@ -202,7 +214,7 @@ def encode_composite(
         raise RuntimeError("ffmpeg not found in PATH")
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    fg_filter = foreground_filter(fps)
+    fg_filter = foreground_filter(fps, info.width, info.height, width, height)
     filter_complex = (
         f"[0:v]setpts=PTS-STARTPTS[bg];"
         f"[1:v]{fg_filter}[fg];"
@@ -279,7 +291,7 @@ def encode_composite(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Center an unscaled video over a Jianying/CapCut draft background of the same height."
+        description="Center a video over a Jianying/CapCut draft background on a 1920x1080 canvas."
     )
     parser.add_argument("video", type=Path, help="Foreground/input video")
     parser.add_argument("draft_source", nargs="?", type=Path, help="Draft directory or draft_content.json")
@@ -293,7 +305,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, default=None, help="Output MP4 path")
     parser.add_argument("--draft", default="longest", help="'longest', draft index, id, or subdraft path fragment")
     parser.add_argument("--background-mode", choices=["loop", "hold"], default="loop", help="Loop the draft or hold its last frame when it is shorter than the video")
-    parser.add_argument("--width", type=int, default=1920, help="Minimum output width; expanded if the input video is wider")
+    parser.add_argument("--width", type=int, default=1920, help="Output canvas width")
+    parser.add_argument("--height", type=int, default=1080, help="Output canvas height")
     parser.add_argument("--fps", type=int, default=30, help="Output frame rate")
     parser.add_argument("--clip-fade", type=float, default=0.22, help="Approximate draft clip fade seconds")
     parser.add_argument("--first-photo-hold-extra", type=float, default=0.0, help="Extra hold seconds for the first draft photo")
@@ -331,8 +344,11 @@ def main() -> int:
         raise RuntimeError(
             f"Input dimensions must be even for H.264 yuv420p without scaling: {info.width}x{info.height}"
         )
-    width = even(max(args.width, info.width))
-    height = info.height
+    if args.width < 2 or args.height < 2:
+        raise RuntimeError(f"Output dimensions must be positive: {args.width}x{args.height}")
+    width = even(args.width)
+    height = even(args.height)
+    foreground_width, foreground_height = fit_within(info.width, info.height, width, height)
     fps = max(1, args.fps)
     renderer, selected_draft, segment_count = prepare_background_renderer(
         root=root,
@@ -349,7 +365,13 @@ def main() -> int:
 
     print(f"video: {video}")
     print(f"duration: {info.duration:.3f}s")
-    print(f"foreground: {info.width}x{info.height}, unscaled")
+    if (foreground_width, foreground_height) == (info.width, info.height):
+        print(f"foreground: {info.width}x{info.height}, unscaled")
+    else:
+        print(
+            f"foreground: {info.width}x{info.height} -> "
+            f"{foreground_width}x{foreground_height}, scaled to fit"
+        )
     print(f"draft: {selected_draft}")
     print(f"draft duration: {renderer.duration_s:.3f}s, segments: {segment_count}")
     print(f"output: {output}")
